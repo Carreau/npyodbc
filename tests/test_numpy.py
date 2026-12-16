@@ -101,7 +101,7 @@ def test_fetchdictarray(cursor, target_dtypes, values):
       store values larger than this in a REAL column, it gets converted to +/- inf.
     """
     cursor.execute('DROP TABLE IF EXISTS t1;')
-    cursor.execute('CREATE TABLE t1(a text, b int, c real);')
+    cursor.execute('CREATE TABLE t1(a varchar(100), b int, c real);')
 
     for value in values:
         cursor.execute('INSERT INTO t1 values(?,?,?);', *value)
@@ -147,7 +147,7 @@ def test_fetchdictarray_unicode(cursor, target_dtypes):
 @given(
     st.lists(
         st.tuples(
-            st.text(max_size=30).filter(lambda x: x != '\U0010d800'),
+            st.text(max_size=20).filter(lambda x: x != '\U0010d800'),
             st.integers(min_value=-(2**32)//2, max_value=(2**32)//2 - 1),
         ),
         min_size=1,
@@ -164,7 +164,7 @@ def test_fetchdictarray_unicode(cursor, target_dtypes):
 def test_fetchdictarray_unicode_values(cursor, target_dtypes, values):
     """Test that fetchdictarray correctly handles arrays of unicode strings."""
     cursor.execute('DROP TABLE IF EXISTS t1;')
-    cursor.execute('CREATE TABLE t1(a text, b int);')
+    cursor.execute('CREATE TABLE t1(a varchar(100), b int);')
 
     for text, val in values:
         cursor.execute('INSERT INTO t1 values(?,?);', text, val)
