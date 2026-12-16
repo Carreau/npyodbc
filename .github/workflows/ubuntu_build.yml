@@ -3,6 +3,10 @@ name: Ubuntu build
 permissions: {}
 on: [pull_request]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   run_tests:
     name: Run tests on Python ${{ matrix.python-version }}
