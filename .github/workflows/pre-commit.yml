@@ -1,20 +1,17 @@
+# Called by artifacts_build.yml. Do not add `concurrency` here: `github.workflow` is the calling
+# workflow, so the two would share a group and cancel each other.
 name: pre-commit
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_call:
 
 permissions: {}
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
 
 jobs:
   hooks:
     name: Run pre-commit hooks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

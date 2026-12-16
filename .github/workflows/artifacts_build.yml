@@ -3,12 +3,21 @@
 # https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json
 # https://cibuildwheel.readthedocs.io/en/stable/options/#options-summary
 
-name: Build the release artifacts and publish to PyPI
+# The whole CI, in stages. A failure skips the later stages, and a new push to a pull request
+# cancels everything still running:
+#   1. the hooks and one quick test job
+#   2. all the other tests
+#   3. the wheels: oldest and newest Python on pull requests, all of them for a release
+# Publishing has to stay in this file: PyPI trusted publishing depends on its name.
+
+name: Test, build the release artifacts and publish to PyPI
 
 permissions: {}
 
 on:
   pull_request:
+  push:
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
@@ -22,10 +31,49 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  CIBW_BUILD: ${{ github.event_name == 'pull_request' && 'cp311-* cp315-*' || 'cp*' }}
+
 jobs:
+  hooks:
+    name: Hooks
+    uses: $/.github/workflows/pre-commit.yml
+
+  quick_test:
+    name: Quick test
+    uses: $/.github/workflows/npyodbc_tests.yml
+    with:
+      # The newest Python that has wheels for both numpy 1 and 2, so this tests with both
+      matrix: '[{"python-version": "3.12", "numpy-version": "latest"}]'
+
+  tests:
+    name: Tests
+    needs: [hooks, quick_test]
+    uses: $/.github/workflows/npyodbc_tests.yml
+    with:
+      matrix: >-
+        [
+          {"python-version": "3.11", "numpy-version": "latest"},
+          {"python-version": "3.11", "numpy-version": "<2"},
+          {"python-version": "3.12", "numpy-version": "<2"},
+          {"python-version": "3.13", "numpy-version": "latest"},
+          {"python-version": "3.14", "numpy-version": "latest"},
+          {"python-version": "3.15", "numpy-version": "latest"},
+          {"python-version": "3.15t", "numpy-version": "latest"}
+        ]
+
+  # Not run on main. The wheels need this job, so they are skipped there too.
+  database_tests:
+    name: Database tests
+    if: github.event_name != 'push'
+    needs: [hooks, quick_test]
+    uses: $/.github/workflows/ubuntu_build.yml
+
   build_sdist:
     name: Build source distribution
+    needs: [tests, database_tests]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +101,9 @@ jobs:
 
   build_windows_amd64_wheels:
     name: Build wheels on Windows amd64
+    needs: [tests, database_tests]
     runs-on: windows-latest
+    timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -84,7 +134,6 @@ jobs:
         uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
         env:
           CIBW_ARCHS_WINDOWS: "AMD64"
-          CIBW_BUILD: "cp*-win_amd64"
           CIBW_SKIP: "*-win32"
           CIBW_ENVIRONMENT: >
             PYTHONUTF8=1
@@ -101,7 +150,9 @@ jobs:
 
   build_windows_arm64_wheels:
     name: Build wheels on Windows ARM64
+    needs: [tests, database_tests]
     runs-on: windows-11-arm
+    timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -132,7 +183,6 @@ jobs:
         uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
         env:
           CIBW_ARCHS_WINDOWS: "ARM64"
-          CIBW_BUILD: "cp*-win_arm64"
           CIBW_SKIP: "*-win32"
           CIBW_ENVIRONMENT: >
             PYTHONUTF8=1
@@ -147,9 +197,18 @@ jobs:
           name: wheels_windows_arm64__${{ github.sha }}
           path: ./wheelhouse/*.whl
 
-  build_ubuntu_manylinux_wheels:
-    name: Build wheels on Ubuntu manylinux
-    runs-on: ubuntu-22.04
+  build_linux_wheels:
+    name: Build wheels on Linux ${{ matrix.arch }}
+    needs: [tests, database_tests]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,58 +216,22 @@ jobs:
           fetch-depth: 0  # get the non-merge commit for PRs
           fetch-tags: true # include tags to get correct version from setuptools_scm
           persist-credentials: false
-
-      - name: Set up QEMU
-        # QEMU is needed for Linux aarch64 wheels
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Build wheels
         uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
         env:
           # https://github.com/pypa/manylinux#docker-images
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
-          CIBW_ARCHS_LINUX: x86_64 aarch64
-          CIBW_BEFORE_ALL_LINUX: yum -y install unixODBC-devel libicu-devel meson
-          # Intel64 and ARM64 wheels
-          CIBW_BUILD: "cp*-manylinux_x86_64 cp*-manylinux_aarch64"
-          # the raw wheel filename is not PyPi compliant so the wheel must be repaired but
-          # suppress the addition of unixODBC libs to the wheel with --exclude's
-          CIBW_REPAIR_WHEEL_COMMAND_LINUX:
-            auditwheel repair
-              --exclude "libodbc.so.*"
-              --wheel-dir {dest_dir}
-              {wheel}
-
-      - name: Upload wheels
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wheels_ubuntu_manylinux__${{ github.sha }}
-          path: ./wheelhouse/*.whl
-
-  build_ubuntu_musllinux_wheels:
-    name: Build wheels on Ubuntu musllinux
-    runs-on: ubuntu-22.04
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0  # get the non-merge commit for PRs
-          fetch-tags: true # include tags to get correct version from setuptools_scm
-          persist-credentials: false
-
-      - name: Set up QEMU
-        # QEMU is needed for Linux aarch64 wheels
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
-      - name: Build wheels
-        uses: pypa/cibuildwheel@f9b966cfadf4109556cadc5bb39ddb72d0ce664e # v4.3.5
-        env:
-          # https://github.com/pypa/manylinux#docker-images
+          CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
           CIBW_MUSLLINUX_X86_64_IMAGE: musllinux_1_2
-          CIBW_ARCHS_LINUX: x86_64 aarch64
-          CIBW_BEFORE_ALL_LINUX: apk add unixodbc-dev icu-dev meson
-          # Intel64 and ARM64 wheels
-          CIBW_BUILD: "cp*-musllinux_x86_64 cp*-musllinux_aarch64"
+          CIBW_MUSLLINUX_AARCH64_IMAGE: musllinux_1_2
+          CIBW_ARCHS_LINUX: ${{ matrix.arch }}
+          # yum for manylinux, apk for musllinux
+          CIBW_BEFORE_ALL_LINUX: >
+            if command -v apk;
+            then apk add unixodbc-dev icu-dev meson;
+            else yum -y install unixODBC-devel libicu-devel meson;
+            fi
           # the raw wheel filename is not PyPi compliant so the wheel must be repaired but
           # suppress the addition of unixODBC libs to the wheel with --exclude's
           CIBW_REPAIR_WHEEL_COMMAND_LINUX:
@@ -220,12 +243,14 @@ jobs:
       - name: Upload wheels
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wheels_ubuntu_musllinux__${{ github.sha }}
+          name: wheels_linux_${{ matrix.arch }}__${{ github.sha }}
           path: ./wheelhouse/*.whl
 
   build_macos_arm64_wheels:
     name: Build wheels on macOS ARM64
+    needs: [tests, database_tests]
     runs-on: macos-15
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -246,7 +271,6 @@ jobs:
         # https://cibuildwheel.readthedocs.io/en/stable/options/#options-summary
         env:
           CIBW_ARCHS_MACOS: arm64
-          CIBW_BUILD: "cp*macosx_arm64"
           # suppress the inclusion of the unixODBC dynamic libraries by disabling the repair command
           CIBW_REPAIR_WHEEL_COMMAND_MACOS: ""
 
@@ -264,8 +288,7 @@ jobs:
     needs:
       - build_macos_arm64_wheels
       - build_sdist
-      - build_ubuntu_manylinux_wheels
-      - build_ubuntu_musllinux_wheels
+      - build_linux_wheels
       - build_windows_arm64_wheels
       - build_windows_amd64_wheels
 
