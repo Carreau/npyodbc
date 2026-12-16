@@ -7,8 +7,12 @@ jobs:
     name: Run npyodbc tests (python ${{ matrix.python-version }}, numpy ${{ matrix.numpy-version }})
     strategy:
       matrix:
-        python-version: ['3.9', '3.10', '3.11', '3.12', '3.13', '3.14']
+        python-version: ['3.11', '3.12', '3.13', '3.14', '3.15', '3.15t']
         numpy-version: ['latest', '<2']
+        exclude:
+          # numpy 1.x has no free-threaded builds
+          - python-version: '3.15t'
+            numpy-version: '<2'
       fail-fast: false
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -38,7 +42,7 @@ jobs:
           pytest test_numpy.py
 
       - name: When compiled with numpy>=2, also run tests against numpy<2
-        if: matrix.numpy-version == 'latest'
+        if: matrix.numpy-version == 'latest' && !endsWith(matrix.python-version, 't')
         working-directory: tests
         run: |
           pip install 'numpy<2'
