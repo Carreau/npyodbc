@@ -101,7 +101,7 @@ def test_fetchdictarray(cursor, target_dtypes, values):
       store values larger than this in a REAL column, it gets converted to +/- inf.
     """
     cursor.execute('DROP TABLE IF EXISTS t1;')
-    cursor.execute('CREATE TABLE t1(a text, b int, c real);')
+    cursor.execute('CREATE TABLE t1(a varchar(100), b int, c real);')
 
     for value in values:
         cursor.execute('INSERT INTO t1 values(?,?,?);', *value)
@@ -164,7 +164,7 @@ def test_fetchdictarray_unicode(cursor, target_dtypes):
 def test_fetchdictarray_unicode_values(cursor, target_dtypes, values):
     """Test that fetchdictarray correctly handles arrays of unicode strings."""
     cursor.execute('DROP TABLE IF EXISTS t1;')
-    cursor.execute('CREATE TABLE t1(a text, b int);')
+    cursor.execute('CREATE TABLE t1(a varchar(100), b int);')
 
     for text, val in values:
         cursor.execute('INSERT INTO t1 values(?,?);', text, val)
@@ -190,6 +190,24 @@ def test_fetchdictarray_unicode_values(cursor, target_dtypes, values):
 
     for key, value in expected.items():
         assert_array_equal(inserted[key], value)
+
+    cleanup(cursor)
+
+
+@pytest.mark.sqlite
+@pytest.mark.parametrize("target_dtypes", [{}, {'a': 'U'}, {'a': 'U20'}])
+@pytest.mark.parametrize("text", ["x" * 20, "é" * 20])
+def test_fetchdictarray_unicode_full_width(cursor, text, target_dtypes):
+    """Test that a string as long as its column is not truncated."""
+    cursor.execute('DROP TABLE IF EXISTS t1;')
+    cursor.execute('CREATE TABLE t1(a varchar(20));')
+    cursor.execute('INSERT INTO t1 values(?);', text)
+
+    inserted = cursor.execute('SELECT * from t1;').fetchdictarray(
+        target_dtypes=target_dtypes
+    )
+
+    assert_array_equal(inserted['a'], [text])
 
     cleanup(cursor)
 

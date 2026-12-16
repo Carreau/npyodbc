@@ -744,13 +744,11 @@ int coerce_column_desc_types(column_desc &cd, bool unicode, PyArray_Descr *descr
             break;
         case NPY_UNICODE:
             cd.sql_c_type_ = SQL_C_WCHAR;
-            cd.npy_type_descr_ = PyArray_DescrNew(descr);
+            cd.npy_type_descr_ = unicode_dtype(limit_text_size(cd.sql_size_));
             Py_DECREF(descr);
-
-            PyDataType_SET_ELSIZE(
-                cd.npy_type_descr_,
-                static_cast<npy_int>(cd.sql_size_)
-            );
+            if (!cd.npy_type_descr_) {
+                return 1;
+            }
             cd.element_buffer_size_ = PyDataType_ELSIZE(cd.npy_type_descr_);
             break;
         case NPY_INT8:
