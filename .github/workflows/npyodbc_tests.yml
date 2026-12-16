@@ -47,7 +47,7 @@ jobs:
       - name: Run Numpy tests against compilation version
         working-directory: tests
         run: |
-          pytest test_numpy.py
+          pytest test_*.py
 
       - name: When compiled with numpy>=2, also run tests against numpy<2
         if: matrix.numpy-version == 'latest' && !endsWith(matrix.python-version, 't')

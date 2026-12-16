@@ -1,14 +1,5 @@
 --- a/src/pyodbcmodule.cpp
 +++ b/src/pyodbcmodule.cpp
-@@ -95,7 +95,7 @@ struct ExcInfo
-     const char* szDoc;
- };
-
--#define MAKEEXCINFO(name, parent, doc) { #name, "pyodbc." #name, &name, &parent, doc }
-+#define MAKEEXCINFO(name, parent, doc) { #name, "npyodbc." #name, &name, &parent, doc }
-
- static ExcInfo aExcInfos[] = {
-     MAKEEXCINFO(Error, PyExc_Exception,
 @@ -174,7 +174,7 @@ PyObject* GetClassForThread(const char* szModule, const char* szClass)
      {
          // I don't know why there wouldn't be thread state so I'm going to raise an exception
