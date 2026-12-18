@@ -1,0 +1,111 @@
+name: Update pyodbc
+
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: pyodbc release to update to, such as 5.4.0 (default is the latest release)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Open a PR that updates pyodbc
+    if: github.repository == 'Quansight/npyodbc'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the update branch
+      pull-requests: write # open the PR
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the pyodbc release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          if [ -n "$REQUESTED" ]; then
+            version="$REQUESTED"
+          else
+            version=$(gh api repos/mkleehammer/pyodbc/releases/latest --jq .tag_name)
+          fi
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$version' is not a version such as 5.4.0"
+            exit 1
+          fi
+          # Fails when the version has no published release
+          gh api "repos/mkleehammer/pyodbc/releases/tags/$version" --silent
+          sha=$(gh api "repos/mkleehammer/pyodbc/commits/$version" --jq .sha)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Update the pyodbc pin
+        id: pin
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          old_version=$(sed -n -E 's/^# ([0-9.]+)$/\1/p' subprojects/pyodbc.wrap)
+          old_sha=$(sed -n -E 's/^revision = ([0-9a-f]{40})$/\1/p' subprojects/pyodbc.wrap)
+          sed -i -E \
+            -e "s/^# [0-9.]+$/# $VERSION/" \
+            -e "s/^revision = [0-9a-f]{40}$/revision = $SHA/" \
+            subprojects/pyodbc.wrap
+          sed -i -E "s/^  version : '[^']+',$/  version : '$VERSION',/" \
+            subprojects/packagefiles/pyodbc/meson.build
+          # Fails when a file no longer has the line that its edit expects
+          grep -qxF "# $VERSION" subprojects/pyodbc.wrap
+          grep -qxF "revision = $SHA" subprojects/pyodbc.wrap
+          grep -qxF "  version : '$VERSION'," subprojects/packagefiles/pyodbc/meson.build
+          if git diff --quiet; then
+            echo "pyodbc is already at $VERSION"
+          else
+            git diff
+            {
+              echo "changed=true"
+              echo "old-version=$old_version"
+              echo "old-sha=$old_sha"
+            } >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open the PR
+        if: steps.pin.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.release.outputs.version }}
+          SHA: ${{ steps.release.outputs.sha }}
+          OLD_VERSION: ${{ steps.pin.outputs.old-version }}
+          OLD_SHA: ${{ steps.pin.outputs.old-sha }}
+        run: |
+          branch="update-pyodbc-$VERSION"
+          # On a schedule, a closed PR means that maintainers skipped this release
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then state=all; else state=open; fi
+          # --head also matches a branch of that name in a fork
+          existing=$(gh pr list --head "$branch" --state "$state" --json url,isCrossRepository \
+            --jq '.[] | select(.isCrossRepository | not) | .url')
+          if [ -n "$existing" ]; then
+            echo "pyodbc $VERSION already has a PR: $existing"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Update pyodbc to $VERSION"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$branch"
+          # The diff link names the pinned commits, because upstream can move a tag
+          gh pr create --base "$GITHUB_REF_NAME" --head "$branch" --title "Update pyodbc to $VERSION" --body-file - <<EOF
+          Updates pyodbc from $OLD_VERSION to [$VERSION](https://github.com/mkleehammer/pyodbc/releases/tag/$VERSION) ([diff](https://github.com/mkleehammer/pyodbc/compare/$OLD_SHA...$SHA)).
+
+          When the build fails because a patch in \`subprojects/packagefiles/patches\` no longer applies, update that patch on this branch.
+          EOF

@@ -30,6 +30,15 @@ include a comma separated list of files that patches are supposed to be applied
 to. This is done in the `subprojects/pyodbc.wrap` file, under the
 `wrap-git.diff_files` key.
 
+### Updating pyodbc
+
+Every Monday, the "Update pyodbc" workflow checks for a new pyodbc release. When
+it finds one, it opens a PR that updates pyodbc.
+
+Closing the PR stops the weekly check from opening it again for that release.
+To update to a specific release, run the workflow from the Actions tab and
+enter the version.
+
 ### C++ development
 
 To set up the project for C++ development, it is recommended to use a debug
